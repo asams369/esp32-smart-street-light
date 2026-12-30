@@ -1,0 +1,1294 @@
+#include <WiFi.h>
+#include <WebServer.h>
+#include <DHT.h>
+
+// =====================================================
+//                  WIFI SETTINGS
+// =====================================================
+
+const char* ssid = "SmartStreetLight";
+const char* password = "12345678";
+
+WebServer server(80);
+
+
+// =====================================================
+//                  PIN DEFINITIONS
+// =====================================================
+
+#define LDR1_PIN 34
+#define LDR2_PIN 35
+
+#define IR1_PIN 25
+#define IR2_PIN 26
+
+#define RAIN_PIN 27
+
+#define DHT_PIN 4
+#define DHT_TYPE DHT11
+
+#define LED1_PIN 12
+#define LED2_PIN 13
+
+DHT dht(DHT_PIN, DHT_TYPE);
+
+
+// =====================================================
+//                  LDR SETTINGS
+// =====================================================
+
+// Your LDR circuit gives:
+// Lower value  = darker
+// Higher value = brighter
+//
+// Start with 1000.
+// If room light is still detected as NIGHT,
+// reduce this value to 800 or 700.
+
+int lightThreshold = 1000;
+
+
+// =====================================================
+//                  SYSTEM MODE
+// =====================================================
+
+bool autoMode = true;
+
+bool manualLED1 = false;
+bool manualLED2 = false;
+
+
+// =====================================================
+//                  SENSOR VARIABLES
+// =====================================================
+
+int ldr1 = 0;
+int ldr2 = 0;
+int averageLight = 0;
+
+int ir1 = HIGH;
+int ir2 = HIGH;
+
+int rain = HIGH;
+
+float temperature = 0.0;
+float humidity = 0.0;
+
+bool vehicle1 = false;
+bool vehicle2 = false;
+
+bool raining = false;
+
+bool night = false;
+
+bool dhtWorking = false;
+
+
+// =====================================================
+//                  DHT TIMING
+// =====================================================
+
+unsigned long lastDHTRead = 0;
+
+
+// =====================================================
+//                  READ ALL SENSORS
+// =====================================================
+
+void readSensors() {
+
+  // ---------------------------------------------------
+  // LDR
+  // ---------------------------------------------------
+
+  ldr1 = analogRead(LDR1_PIN);
+  ldr2 = analogRead(LDR2_PIN);
+
+  averageLight = (ldr1 + ldr2) / 2;
+
+  // Lower value = dark
+  night = (averageLight < lightThreshold);
+
+
+  // ---------------------------------------------------
+  // IR SENSORS
+  // ---------------------------------------------------
+
+  ir1 = digitalRead(IR1_PIN);
+  ir2 = digitalRead(IR2_PIN);
+
+  // LOW = object detected
+  vehicle1 = (ir1 == LOW);
+  vehicle2 = (ir2 == LOW);
+
+
+  // ---------------------------------------------------
+  // RAIN SENSOR
+  // ---------------------------------------------------
+
+  rain = digitalRead(RAIN_PIN);
+
+  // LOW = rain detected
+  raining = (rain == LOW);
+
+
+  // ---------------------------------------------------
+  // DHT11
+  // ---------------------------------------------------
+
+  // DHT11 should not be read too frequently.
+
+  if (millis() - lastDHTRead >= 2000 || lastDHTRead == 0) {
+
+    lastDHTRead = millis();
+
+    float newTemperature = dht.readTemperature();
+    float newHumidity = dht.readHumidity();
+
+    if (!isnan(newTemperature) && !isnan(newHumidity)) {
+
+      temperature = newTemperature;
+      humidity = newHumidity;
+
+      dhtWorking = true;
+
+    } else {
+
+      dhtWorking = false;
+    }
+  }
+}
+
+
+// =====================================================
+//                  AUTOMATIC LIGHT CONTROL
+// =====================================================
+
+void automaticControl() {
+
+  // Start with both LEDs OFF
+
+  digitalWrite(LED1_PIN, LOW);
+  digitalWrite(LED2_PIN, LOW);
+
+
+  // ---------------------------------------------------
+  // DAYTIME
+  // ---------------------------------------------------
+
+  if (!night) {
+
+    // During daytime, street lights remain OFF.
+
+    return;
+  }
+
+
+  // ---------------------------------------------------
+  // NIGHTTIME
+  // ---------------------------------------------------
+
+  // Vehicle detected at IR1
+
+  if (vehicle1) {
+
+    digitalWrite(LED1_PIN, HIGH);
+  }
+
+
+  // Vehicle detected at IR2
+
+  if (vehicle2) {
+
+    digitalWrite(LED2_PIN, HIGH);
+  }
+
+
+  // Rain detected at night
+  // Both lights ON for safety.
+
+  if (raining) {
+
+    digitalWrite(LED1_PIN, HIGH);
+    digitalWrite(LED2_PIN, HIGH);
+  }
+}
+
+
+// =====================================================
+//                  MANUAL CONTROL
+// =====================================================
+
+void manualControl() {
+
+  if (manualLED1) {
+
+    digitalWrite(LED1_PIN, HIGH);
+
+  } else {
+
+    digitalWrite(LED1_PIN, LOW);
+  }
+
+
+  if (manualLED2) {
+
+    digitalWrite(LED2_PIN, HIGH);
+
+  } else {
+
+    digitalWrite(LED2_PIN, LOW);
+  }
+}
+
+
+// =====================================================
+//                  SERIAL MONITOR
+// =====================================================
+
+void printSensorData() {
+
+  Serial.println();
+  Serial.println("======================================");
+
+  // ---------------------------------------------------
+  // LDR
+  // ---------------------------------------------------
+
+  Serial.println("LDR TEST");
+
+  Serial.print("LDR 1 = ");
+  Serial.println(ldr1);
+
+  Serial.print("LDR 2 = ");
+  Serial.println(ldr2);
+
+  Serial.print("Average Light = ");
+  Serial.println(averageLight);
+
+  Serial.print("Threshold = ");
+  Serial.println(lightThreshold);
+
+  if (night) {
+
+    Serial.println("LIGHT CONDITION = NIGHT");
+
+  } else {
+
+    Serial.println("LIGHT CONDITION = DAY");
+  }
+
+
+  // ---------------------------------------------------
+  // IR
+  // ---------------------------------------------------
+
+  Serial.println();
+  Serial.println("IR SENSOR TEST");
+
+  if (vehicle1) {
+
+    Serial.println("IR 1 = OBJECT DETECTED");
+
+  } else {
+
+    Serial.println("IR 1 = CLEAR");
+  }
+
+
+  if (vehicle2) {
+
+    Serial.println("IR 2 = OBJECT DETECTED");
+
+  } else {
+
+    Serial.println("IR 2 = CLEAR");
+  }
+
+
+  // ---------------------------------------------------
+  // RAIN
+  // ---------------------------------------------------
+
+  Serial.println();
+  Serial.println("RAIN SENSOR TEST");
+
+  if (raining) {
+
+    Serial.println("RAIN = DETECTED");
+
+  } else {
+
+    Serial.println("RAIN = DRY");
+  }
+
+
+  // ---------------------------------------------------
+  // DHT11
+  // ---------------------------------------------------
+
+  Serial.println();
+  Serial.println("DHT11 TEST");
+
+  if (dhtWorking) {
+
+    Serial.print("Temperature = ");
+    Serial.print(temperature, 1);
+    Serial.println(" C");
+
+    Serial.print("Humidity = ");
+    Serial.print(humidity, 1);
+    Serial.println(" %");
+
+    Serial.println("DHT11 = WORKING");
+
+  } else {
+
+    Serial.println("DHT11 = ERROR");
+  }
+
+
+  // ---------------------------------------------------
+  // LED STATUS
+  // ---------------------------------------------------
+
+  Serial.println();
+  Serial.println("LED STATUS");
+
+  Serial.print("LED 1 = ");
+
+  if (digitalRead(LED1_PIN)) {
+
+    Serial.println("ON");
+
+  } else {
+
+    Serial.println("OFF");
+  }
+
+
+  Serial.print("LED 2 = ");
+
+  if (digitalRead(LED2_PIN)) {
+
+    Serial.println("ON");
+
+  } else {
+
+    Serial.println("OFF");
+  }
+
+
+  // ---------------------------------------------------
+  // SYSTEM MODE
+  // ---------------------------------------------------
+
+  Serial.println();
+
+  Serial.print("SYSTEM MODE = ");
+
+  if (autoMode) {
+
+    Serial.println("AUTO");
+
+  } else {
+
+    Serial.println("MANUAL");
+  }
+
+  Serial.println("======================================");
+}
+
+
+// =====================================================
+//                  CREATE DASHBOARD
+// =====================================================
+
+String makeDashboard() {
+
+  String html = R"rawliteral(
+<!DOCTYPE html>
+
+<html>
+
+<head>
+
+<meta name="viewport"
+content="width=device-width, initial-scale=1">
+
+<meta http-equiv="refresh" content="2">
+
+<title>Smart Street Light</title>
+
+<style>
+
+body {
+  font-family: Arial, sans-serif;
+  background: #111827;
+  color: white;
+  text-align: center;
+  margin: 0;
+  padding: 15px;
+}
+
+h1 {
+  font-size: 28px;
+  margin-bottom: 5px;
+}
+
+.subtitle {
+  color: #9ca3af;
+  margin-bottom: 20px;
+}
+
+.card {
+  background: #1f2937;
+  border-radius: 15px;
+  padding: 18px;
+  margin: 12px auto;
+  max-width: 500px;
+}
+
+.value {
+  font-size: 20px;
+  font-weight: bold;
+}
+
+.on {
+  color: #22c55e;
+}
+
+.off {
+  color: #ef4444;
+}
+
+.warning {
+  color: #facc15;
+}
+
+.blue {
+  color: #60a5fa;
+}
+
+button {
+  padding: 12px 18px;
+  margin: 5px;
+  border: none;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: bold;
+}
+
+.greenButton {
+  background: #16a34a;
+  color: white;
+}
+
+.redButton {
+  background: #dc2626;
+  color: white;
+}
+
+.blueButton {
+  background: #2563eb;
+  color: white;
+}
+
+.grayButton {
+  background: #4b5563;
+  color: white;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<h1>SMART STREET LIGHT</h1>
+
+<div class="subtitle">
+ESP32 IoT Monitoring and Control
+</div>
+
+)rawliteral";
+
+
+  // ===================================================
+  // SYSTEM STATUS
+  // ===================================================
+
+  html += R"rawliteral(
+
+<div class="card">
+
+<h2>System Status</h2>
+
+Mode:
+<span class="value">
+
+)rawliteral";
+
+  html += autoMode ? "AUTO" : "MANUAL";
+
+  html += R"rawliteral(
+
+</span>
+
+<br><br>
+
+Light Condition:
+<span class="value">
+
+)rawliteral";
+
+  html += night ? "NIGHT" : "DAY";
+
+  html += R"rawliteral(
+
+</span>
+
+</div>
+
+)rawliteral";
+
+
+  // ===================================================
+  // LDR STATUS
+  // ===================================================
+
+  html += R"rawliteral(
+
+<div class="card">
+
+<h2>Light Sensors</h2>
+
+LDR 1:
+<span class="value">
+
+)rawliteral";
+
+  html += String(ldr1);
+
+  html += R"rawliteral(
+
+</span>
+
+<br><br>
+
+LDR 2:
+<span class="value">
+
+)rawliteral";
+
+  html += String(ldr2);
+
+  html += R"rawliteral(
+
+</span>
+
+<br><br>
+
+Average:
+<span class="value">
+
+)rawliteral";
+
+  html += String(averageLight);
+
+  html += R"rawliteral(
+
+</span>
+
+<br><br>
+
+Threshold:
+
+)rawliteral";
+
+  html += String(lightThreshold);
+
+  html += R"rawliteral(
+
+</div>
+
+)rawliteral";
+
+
+  // ===================================================
+  // IR STATUS
+  // ===================================================
+
+  html += R"rawliteral(
+
+<div class="card">
+
+<h2>Vehicle Detection</h2>
+
+IR Sensor 1:
+
+)rawliteral";
+
+
+  if (vehicle1) {
+
+    html += R"rawliteral(
+
+<span class="value on">
+VEHICLE DETECTED
+</span>
+
+)rawliteral";
+
+  } else {
+
+    html += R"rawliteral(
+
+<span class="value blue">
+CLEAR
+</span>
+
+)rawliteral";
+  }
+
+
+  html += R"rawliteral(
+
+<br><br>
+
+IR Sensor 2:
+
+)rawliteral";
+
+
+  if (vehicle2) {
+
+    html += R"rawliteral(
+
+<span class="value on">
+VEHICLE DETECTED
+</span>
+
+)rawliteral";
+
+  } else {
+
+    html += R"rawliteral(
+
+<span class="value blue">
+CLEAR
+</span>
+
+)rawliteral";
+  }
+
+
+  html += R"rawliteral(
+
+</div>
+
+)rawliteral";
+
+
+  // ===================================================
+  // RAIN STATUS
+  // ===================================================
+
+  html += R"rawliteral(
+
+<div class="card">
+
+<h2>Rain Sensor</h2>
+
+)rawliteral";
+
+
+  if (raining) {
+
+    html += R"rawliteral(
+
+<span class="value warning">
+RAIN DETECTED
+</span>
+
+)rawliteral";
+
+  } else {
+
+    html += R"rawliteral(
+
+<span class="value blue">
+DRY
+</span>
+
+)rawliteral";
+  }
+
+
+  html += R"rawliteral(
+
+</div>
+
+)rawliteral";
+
+
+  // ===================================================
+  // DHT11 STATUS
+  // ===================================================
+
+  html += R"rawliteral(
+
+<div class="card">
+
+<h2>Environment</h2>
+
+)rawliteral";
+
+
+  if (dhtWorking) {
+
+    html += "Temperature: ";
+
+    html += "<span class=\"value\">";
+    html += String(temperature, 1);
+    html += " &deg;C";
+    html += "</span>";
+
+    html += "<br><br>";
+
+    html += "Humidity: ";
+
+    html += "<span class=\"value\">";
+    html += String(humidity, 1);
+    html += " %";
+    html += "</span>";
+
+  } else {
+
+    html += R"rawliteral(
+
+<span class="warning">
+DHT11 ERROR
+</span>
+
+)rawliteral";
+  }
+
+
+  html += R"rawliteral(
+
+</div>
+
+)rawliteral";
+
+
+  // ===================================================
+  // LED STATUS
+  // ===================================================
+
+  html += R"rawliteral(
+
+<div class="card">
+
+<h2>Street Lights</h2>
+
+LED 1:
+
+)rawliteral";
+
+
+  if (digitalRead(LED1_PIN)) {
+
+    html += R"rawliteral(
+
+<span class="value on">
+ON
+</span>
+
+)rawliteral";
+
+  } else {
+
+    html += R"rawliteral(
+
+<span class="value off">
+OFF
+</span>
+
+)rawliteral";
+  }
+
+
+  html += R"rawliteral(
+
+<br><br>
+
+LED 2:
+
+)rawliteral";
+
+
+  if (digitalRead(LED2_PIN)) {
+
+    html += R"rawliteral(
+
+<span class="value on">
+ON
+</span>
+
+)rawliteral";
+
+  } else {
+
+    html += R"rawliteral(
+
+<span class="value off">
+OFF
+</span>
+
+)rawliteral";
+  }
+
+
+  html += R"rawliteral(
+
+</div>
+
+)rawliteral";
+
+
+  // ===================================================
+  // PHONE CONTROL
+  // ===================================================
+
+  html += R"rawliteral(
+
+<div class="card">
+
+<h2>Phone Control</h2>
+
+)rawliteral";
+
+
+  if (autoMode) {
+
+    html += R"rawliteral(
+
+<a href="/manual">
+
+<button class="blueButton">
+SWITCH TO MANUAL
+</button>
+
+</a>
+
+)rawliteral";
+
+  } else {
+
+    html += R"rawliteral(
+
+<a href="/auto">
+
+<button class="greenButton">
+SWITCH TO AUTO
+</button>
+
+</a>
+
+<br><br>
+
+<a href="/led1on">
+
+<button class="greenButton">
+LED 1 ON
+</button>
+
+</a>
+
+<a href="/led1off">
+
+<button class="redButton">
+LED 1 OFF
+</button>
+
+</a>
+
+<br>
+
+<a href="/led2on">
+
+<button class="greenButton">
+LED 2 ON
+</button>
+
+</a>
+
+<a href="/led2off">
+
+<button class="redButton">
+LED 2 OFF
+</button>
+
+</a>
+
+<br><br>
+
+<a href="/allon">
+
+<button class="greenButton">
+BOTH ON
+</button>
+
+</a>
+
+<a href="/alloff">
+
+<button class="redButton">
+BOTH OFF
+</button>
+
+</a>
+
+)rawliteral";
+  }
+
+
+  html += R"rawliteral(
+
+</div>
+
+<div class="subtitle">
+ESP32 Local Wi-Fi Dashboard
+</div>
+
+</body>
+
+</html>
+
+)rawliteral";
+
+
+  return html;
+}
+
+
+// =====================================================
+//                  MAIN WEB PAGE
+// =====================================================
+
+void handleRoot() {
+
+  readSensors();
+
+  if (autoMode) {
+
+    automaticControl();
+
+  } else {
+
+    manualControl();
+  }
+
+  server.send(200, "text/html", makeDashboard());
+}
+
+
+// =====================================================
+//                  AUTO MODE
+// =====================================================
+
+void handleAuto() {
+
+  autoMode = true;
+
+  server.sendHeader("Location", "/");
+
+  server.send(303);
+}
+
+
+// =====================================================
+//                  MANUAL MODE
+// =====================================================
+
+void handleManual() {
+
+  autoMode = false;
+
+  server.sendHeader("Location", "/");
+
+  server.send(303);
+}
+
+
+// =====================================================
+//                  LED 1 ON
+// =====================================================
+
+void handleLED1On() {
+
+  autoMode = false;
+
+  manualLED1 = true;
+
+  digitalWrite(LED1_PIN, HIGH);
+
+  server.sendHeader("Location", "/");
+
+  server.send(303);
+}
+
+
+// =====================================================
+//                  LED 1 OFF
+// =====================================================
+
+void handleLED1Off() {
+
+  autoMode = false;
+
+  manualLED1 = false;
+
+  digitalWrite(LED1_PIN, LOW);
+
+  server.sendHeader("Location", "/");
+
+  server.send(303);
+}
+
+
+// =====================================================
+//                  LED 2 ON
+// =====================================================
+
+void handleLED2On() {
+
+  autoMode = false;
+
+  manualLED2 = true;
+
+  digitalWrite(LED2_PIN, HIGH);
+
+  server.sendHeader("Location", "/");
+
+  server.send(303);
+}
+
+
+// =====================================================
+//                  LED 2 OFF
+// =====================================================
+
+void handleLED2Off() {
+
+  autoMode = false;
+
+  manualLED2 = false;
+
+  digitalWrite(LED2_PIN, LOW);
+
+  server.sendHeader("Location", "/");
+
+  server.send(303);
+}
+
+
+// =====================================================
+//                  BOTH LEDs ON
+// =====================================================
+
+void handleAllOn() {
+
+  autoMode = false;
+
+  manualLED1 = true;
+  manualLED2 = true;
+
+  digitalWrite(LED1_PIN, HIGH);
+  digitalWrite(LED2_PIN, HIGH);
+
+  server.sendHeader("Location", "/");
+
+  server.send(303);
+}
+
+
+// =====================================================
+//                  BOTH LEDs OFF
+// =====================================================
+
+void handleAllOff() {
+
+  autoMode = false;
+
+  manualLED1 = false;
+  manualLED2 = false;
+
+  digitalWrite(LED1_PIN, LOW);
+  digitalWrite(LED2_PIN, LOW);
+
+  server.sendHeader("Location", "/");
+
+  server.send(303);
+}
+
+
+// =====================================================
+//                  SETUP
+// =====================================================
+
+void setup() {
+
+  Serial.begin(115200);
+
+
+  // ---------------------------------------------------
+  // SENSOR PINS
+  // ---------------------------------------------------
+
+  pinMode(LDR1_PIN, INPUT);
+  pinMode(LDR2_PIN, INPUT);
+
+  pinMode(IR1_PIN, INPUT);
+  pinMode(IR2_PIN, INPUT);
+
+  pinMode(RAIN_PIN, INPUT);
+
+
+  // ---------------------------------------------------
+  // LED PINS
+  // ---------------------------------------------------
+
+  pinMode(LED1_PIN, OUTPUT);
+  pinMode(LED2_PIN, OUTPUT);
+
+  digitalWrite(LED1_PIN, LOW);
+  digitalWrite(LED2_PIN, LOW);
+
+
+  // ---------------------------------------------------
+  // DHT11
+  // ---------------------------------------------------
+
+  dht.begin();
+
+  delay(1000);
+
+
+  // ===================================================
+  // START ESP32 WI-FI ACCESS POINT
+  // ===================================================
+
+  WiFi.mode(WIFI_AP);
+
+  bool wifiStarted = WiFi.softAP(ssid, password);
+
+
+  Serial.println();
+  Serial.println("======================================");
+  Serial.println("       SMART STREET LIGHT");
+  Serial.println("======================================");
+
+
+  if (wifiStarted) {
+
+    Serial.println("Wi-Fi AP = STARTED");
+
+  } else {
+
+    Serial.println("Wi-Fi AP = FAILED");
+  }
+
+
+  Serial.print("Wi-Fi Name = ");
+  Serial.println(ssid);
+
+  Serial.print("Password = ");
+  Serial.println(password);
+
+  Serial.print("Dashboard IP = ");
+  Serial.println(WiFi.softAPIP());
+
+
+  // ===================================================
+  // WEB SERVER ROUTES
+  // ===================================================
+
+  server.on("/", handleRoot);
+
+  server.on("/auto", handleAuto);
+  server.on("/manual", handleManual);
+
+  server.on("/led1on", handleLED1On);
+  server.on("/led1off", handleLED1Off);
+
+  server.on("/led2on", handleLED2On);
+  server.on("/led2off", handleLED2Off);
+
+  server.on("/allon", handleAllOn);
+  server.on("/alloff", handleAllOff);
+
+
+  // ---------------------------------------------------
+  // START WEB SERVER
+  // ---------------------------------------------------
+
+  server.begin();
+
+
+  Serial.println("Web Server = STARTED");
+
+  Serial.println();
+  Serial.println("Connect phone to:");
+  Serial.println("SmartStreetLight");
+
+  Serial.println();
+  Serial.println("Open in browser:");
+  Serial.println("http://192.168.4.1");
+
+  Serial.println("======================================");
+}
+
+
+// =====================================================
+//                  MAIN LOOP
+// =====================================================
+
+void loop() {
+
+  // Read all sensors
+  readSensors();
+
+
+  // Automatic or manual operation
+
+  if (autoMode) {
+
+    automaticControl();
+
+  } else {
+
+    manualControl();
+  }
+
+
+  // Handle phone dashboard requests
+
+  server.handleClient();
+
+
+  // Print diagnostic information periodically
+
+  static unsigned long lastPrint = 0;
+
+  if (millis() - lastPrint >= 2000) {
+
+    lastPrint = millis();
+
+    printSensorData();
+  }
+
+
+  delay(100);
+}
